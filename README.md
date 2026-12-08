@@ -101,6 +101,43 @@ await client.enableDnssec('my-new-domain.com');
 await client.disableDnssec('my-new-domain.com');
 ```
 
+## DNS Statistics & Traffic Spikes
+
+```typescript
+// 1. Fetch traffic time series by response code bucket
+const traffic = await client.getStatsTraffic('example.com', {
+  from: '2026-12-03T00:00:00Z',
+  to: '2026-12-03T23:59:59Z',
+  step: '1h',
+  includeReferrals: false,
+});
+console.log('Traffic Points:', traffic);
+
+// 2. Query distribution by record type and response code
+const qtypes = await client.getStatsQtypes('example.com');
+const rcodes = await client.getStatsRcodes('example.com');
+
+// 3. Top queried subdomains and subdomain time series
+const topSubdomains = await client.getStatsSubdomains('example.com', { limit: 10 });
+const subdomainSeries = await client.getStatsSubdomainSeries('example.com', {
+  subdomains: ['www', '@', 'api'],
+  step: '5m',
+});
+
+// 4. Investigate NXDOMAIN floods
+const nxdomains = await client.getStatsNxdomain('example.com', { limit: 20 });
+
+// 5. Geographical query distribution and top country series
+const countries = await client.getStatsCountries('example.com', { limit: 10 });
+const countrySeries = await client.getStatsCountrySeries('example.com', { top: 5, step: '1h' });
+
+// 6. Monitor account-wide traffic spikes (>= 3x 7-day median baseline)
+const spikes = await client.getTrafficSpikes();
+for (const spike of spikes) {
+  console.log(`Alert: Zone ${spike.zone} spike ratio: ${spike.ratio}x (recent: ${spike.recentQueries}, baseline: ${spike.baselineQueries})`);
+}
+```
+
 ## AI Agent / Tool Calling Integration
 
 ```typescript

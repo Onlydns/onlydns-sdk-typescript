@@ -500,3 +500,210 @@ test('Account and custom OIDC SSO operations work as expected', async () => {
   const delRes = await client.deleteAccountOidc();
   assert.equal(delRes.success, true);
 });
+
+test('Statistics endpoints route correctly, normalize domains, format query parameters, and deserialize responses', async () => {
+  const calls = [];
+
+  const mockFetch = async (url, opts) => {
+    calls.push({ url, opts });
+
+    if (url.includes('/stats/traffic')) {
+      return {
+        status: 200,
+        ok: true,
+        text: async () =>
+          JSON.stringify([
+            {
+              time: '2026-12-03T14:00:00Z',
+              queries: 61234,
+              noerror: 57012,
+              nxdomain: 3981,
+              otherRcode: 241,
+              responseBytes: 8712233,
+            },
+          ]),
+      };
+    }
+
+    if (url.includes('/stats/qtypes')) {
+      return {
+        status: 200,
+        ok: true,
+        text: async () =>
+          JSON.stringify([
+            { qtype: 1, queries: 40000 },
+            { qtype: 28, queries: 20000 },
+          ]),
+      };
+    }
+
+    if (url.includes('/stats/rcodes')) {
+      return {
+        status: 200,
+        ok: true,
+        text: async () =>
+          JSON.stringify([
+            { rcode: 0, queries: 57012 },
+            { rcode: 3, queries: 3981 },
+          ]),
+      };
+    }
+
+    if (url.includes('/stats/subdomains/series')) {
+      return {
+        status: 200,
+        ok: true,
+        text: async () =>
+          JSON.stringify([
+            { time: '2026-12-03T14:00:00Z', subdomain: 'www', queries: 25000 },
+            { time: '2026-12-03T14:00:00Z', subdomain: '@', queries: 15000 },
+          ]),
+      };
+    }
+
+    if (url.includes('/stats/subdomains')) {
+      return {
+        status: 200,
+        ok: true,
+        text: async () =>
+          JSON.stringify([
+            { subdomain: 'www', queries: 25000, nxdomain: 0 },
+            { subdomain: '@', queries: 15000, nxdomain: 10 },
+          ]),
+      };
+    }
+
+    if (url.includes('/stats/nxdomain')) {
+      return {
+        status: 200,
+        ok: true,
+        text: async () =>
+          JSON.stringify([
+            { name: 'rand123.example.com', queries: 500 },
+          ]),
+      };
+    }
+
+    if (url.includes('/stats/countries/series')) {
+      return {
+        status: 200,
+        ok: true,
+        text: async () =>
+          JSON.stringify([
+            { time: '2026-12-03T14:00:00Z', country: 'US', queries: 30000 },
+            { time: '2026-12-03T14:00:00Z', country: 'DE', queries: 10000 },
+          ]),
+      };
+    }
+
+    if (url.includes('/stats/countries')) {
+      return {
+        status: 200,
+        ok: true,
+        text: async () =>
+          JSON.stringify([
+            { country: 'US', queries: 30000, nxdomain: 1200 },
+            { country: 'DE', queries: 10000, nxdomain: 300 },
+          ]),
+      };
+    }
+
+    if (url.endsWith('/dns/spikeStats')) {
+      return {
+        status: 200,
+        ok: true,
+        text: async () =>
+          JSON.stringify([
+            {
+              zone: 'attacked-domain.com',
+              recentQueries: 150000,
+              baselineQueries: 5000,
+              ratio: 30.0,
+            },
+          ]),
+      };
+    }
+
+    throw new Error('Unexpected call: ' + opts.method + ' ' + url);
+  };
+
+  const client = new OnlyDNSClient({ apiToken: 'test_token', fetch: mockFetch });
+
+  // 1. getStatsTraffic
+  const traffic = await client.getStatsTraffic('EXAMPLE.COM.', {
+    from: '2026-12-03T00:00:00Z',
+    to: '2026-12-03T23:59:59Z',
+    step: '1h',
+    includeReferrals: false,
+  });
+  assert.equal(traffic.length, 1);
+  assert.equal(traffic[0].queries, 61234);
+  assert.equal(traffic[0].responseBytes, 8712233);
+  assert.match(calls[0].url, /\/dns\/example\.com\/stats\/traffic\?from=2026-12-03T00%3A00%3A00Z&to=2026-12-03T23%3A59%3A59Z&step=1h&includeReferrals=false/);
+
+  // 2. getStatsQtypes
+  const qtypes = await client.getStatsQtypes('example.com', { includeReferrals: true });
+  assert.equal(qtypes.length, 2);
+  assert.equal(qtypes[0].qtype, 1);
+  assert.equal(qtypes[0].queries, 40000);
+  assert.match(calls[1].url, /\/dns\/example\.com\/stats\/qtypes\?includeReferrals=true/);
+
+  // 3. getStatsRcodes
+  const rcodes = await client.getStatsRcodes('example.com');
+  assert.equal(rcodes.length, 2);
+  assert.equal(rcodes[0].rcode, 0);
+  assert.equal(rcodes[0].queries, 57012);
+  assert.match(calls[2].url, /\/dns\/example\.com\/stats\/rcodes$/);
+
+  // 4. getStatsSubdomains
+  const subdomains = await client.getStatsSubdomains('example.com', { limit: 10 });
+  assert.equal(subdomains.length, 2);
+  assert.equal(subdomains[0].subdomain, 'www');
+  assert.match(calls[3].url, /\/dns\/example\.com\/stats\/subdomains\?limit=10/);
+
+  // 5. getStatsSubdomainSeries (with array)
+  const subSeries = await client.getStatsSubdomainSeries('EXAMPLE.COM.', {
+    subdomains: ['www', '@', 'shop'],
+    step: '5m',
+  });
+  assert.equal(subSeries.length, 2);
+  assert.equal(subSeries[0].subdomain, 'www');
+  assert.match(calls[4].url, /\/dns\/example\.com\/stats\/subdomains\/series\?subdomains=www%2C%40%2Cshop&step=5m/);
+
+  // 6. getStatsNxdomain
+  const nxdomains = await client.getStatsNxdomain('example.com', { limit: 5 });
+  assert.equal(nxdomains.length, 1);
+  assert.equal(nxdomains[0].name, 'rand123.example.com');
+  assert.match(calls[5].url, /\/dns\/example\.com\/stats\/nxdomain\?limit=5/);
+
+  // 7. getStatsCountries
+  const countries = await client.getStatsCountries('example.com', { limit: 20 });
+  assert.equal(countries.length, 2);
+  assert.equal(countries[0].country, 'US');
+  assert.match(calls[6].url, /\/dns\/example\.com\/stats\/countries\?limit=20/);
+
+  // 8. getStatsCountrySeries
+  const countrySeries = await client.getStatsCountrySeries('example.com', { top: 3, step: '15m' });
+  assert.equal(countrySeries.length, 2);
+  assert.equal(countrySeries[0].country, 'US');
+  assert.match(calls[7].url, /\/dns\/example\.com\/stats\/countries\/series\?step=15m&top=3/);
+
+  // 9. getTrafficSpikes
+  const spikes = await client.getTrafficSpikes();
+  assert.equal(spikes.length, 1);
+  assert.equal(spikes[0].zone, 'attacked-domain.com');
+  assert.equal(spikes[0].ratio, 30.0);
+  assert.match(calls[8].url, /\/dns\/spikeStats$/);
+});
+
+test('getTrafficSpikes returns empty array when no spikes found', async () => {
+  const mockFetch = async () => ({
+    status: 200,
+    ok: true,
+    text: async () => JSON.stringify([]),
+  });
+
+  const client = new OnlyDNSClient({ apiToken: 'test_token', fetch: mockFetch });
+  const spikes = await client.getTrafficSpikes();
+  assert.deepEqual(spikes, []);
+});

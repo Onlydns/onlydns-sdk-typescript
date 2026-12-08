@@ -34,6 +34,23 @@ import type {
   RecordType,
   RemoveRecordOptions,
   SaveAccountOidcOptions,
+  StatsCountriesOptions,
+  StatsCountryPoint,
+  StatsCountryRow,
+  StatsCountrySeriesOptions,
+  StatsNxdomainOptions,
+  StatsNxdomainRow,
+  StatsQtypeRow,
+  StatsQtypesOptions,
+  StatsRcodeRow,
+  StatsRcodesOptions,
+  StatsSpikeRow,
+  StatsSubdomainPoint,
+  StatsSubdomainRow,
+  StatsSubdomainSeriesOptions,
+  StatsSubdomainsOptions,
+  StatsTrafficOptions,
+  StatsTrafficPoint,
   TestAccountOidcOptions,
   TsigAlgorithm,
   TsigKey,
@@ -93,7 +110,7 @@ export class OnlyDNSClient {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.apiToken}`,
       Accept: 'application/json',
-      'User-Agent': 'OnlyDNS-TypeScript-SDK/1.0.6',
+      'User-Agent': 'OnlyDNS-TypeScript-SDK/1.1.0',
     };
 
     if (body !== undefined) {
@@ -664,6 +681,164 @@ export class OnlyDNSClient {
       body = options;
     }
     return this.request<AccountOidcTestResponse>('POST', '/account/oidc/test', undefined, body);
+  }
+
+  // ---------------------------------------------------------------------------
+  // DNS Statistics & Traffic Spikes API
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Retrieve traffic time series for a zone, split by response code bucket.
+   */
+  async getStatsTraffic(
+    domainName: string,
+    options: StatsTrafficOptions = {}
+  ): Promise<StatsTrafficPoint[]> {
+    const cleanDomain = normalizeDomain(domainName);
+    const encoded = encodeURIComponent(cleanDomain);
+    const res = await this.request<StatsTrafficPoint[]>('GET', `/dns/${encoded}/stats/traffic`, {
+      from: options.from,
+      to: options.to,
+      step: options.step,
+      includeReferrals: options.includeReferrals,
+    });
+    return Array.isArray(res) ? res : [];
+  }
+
+  /**
+   * Retrieve query distribution by DNS query type (RR type) for a zone.
+   */
+  async getStatsQtypes(
+    domainName: string,
+    options: StatsQtypesOptions = {}
+  ): Promise<StatsQtypeRow[]> {
+    const cleanDomain = normalizeDomain(domainName);
+    const encoded = encodeURIComponent(cleanDomain);
+    const res = await this.request<StatsQtypeRow[]>('GET', `/dns/${encoded}/stats/qtypes`, {
+      from: options.from,
+      to: options.to,
+      includeReferrals: options.includeReferrals,
+    });
+    return Array.isArray(res) ? res : [];
+  }
+
+  /**
+   * Retrieve query distribution by DNS response code (RCODE) for a zone.
+   */
+  async getStatsRcodes(
+    domainName: string,
+    options: StatsRcodesOptions = {}
+  ): Promise<StatsRcodeRow[]> {
+    const cleanDomain = normalizeDomain(domainName);
+    const encoded = encodeURIComponent(cleanDomain);
+    const res = await this.request<StatsRcodeRow[]>('GET', `/dns/${encoded}/stats/rcodes`, {
+      from: options.from,
+      to: options.to,
+      includeReferrals: options.includeReferrals,
+    });
+    return Array.isArray(res) ? res : [];
+  }
+
+  /**
+   * Retrieve top queried subdomains with NXDOMAIN counts for a zone.
+   */
+  async getStatsSubdomains(
+    domainName: string,
+    options: StatsSubdomainsOptions = {}
+  ): Promise<StatsSubdomainRow[]> {
+    const cleanDomain = normalizeDomain(domainName);
+    const encoded = encodeURIComponent(cleanDomain);
+    const res = await this.request<StatsSubdomainRow[]>('GET', `/dns/${encoded}/stats/subdomains`, {
+      from: options.from,
+      to: options.to,
+      limit: options.limit,
+      includeReferrals: options.includeReferrals,
+    });
+    return Array.isArray(res) ? res : [];
+  }
+
+  /**
+   * Retrieve traffic time series for selected subdomains of a zone.
+   */
+  async getStatsSubdomainSeries(
+    domainName: string,
+    options: StatsSubdomainSeriesOptions
+  ): Promise<StatsSubdomainPoint[]> {
+    const cleanDomain = normalizeDomain(domainName);
+    const encoded = encodeURIComponent(cleanDomain);
+    const subdomainsParam = Array.isArray(options.subdomains)
+      ? options.subdomains.join(',')
+      : options.subdomains;
+    const res = await this.request<StatsSubdomainPoint[]>('GET', `/dns/${encoded}/stats/subdomains/series`, {
+      subdomains: subdomainsParam,
+      from: options.from,
+      to: options.to,
+      step: options.step,
+      includeReferrals: options.includeReferrals,
+    });
+    return Array.isArray(res) ? res : [];
+  }
+
+  /**
+   * Retrieve top queried non-existent domain names (NXDOMAIN flood investigation).
+   */
+  async getStatsNxdomain(
+    domainName: string,
+    options: StatsNxdomainOptions = {}
+  ): Promise<StatsNxdomainRow[]> {
+    const cleanDomain = normalizeDomain(domainName);
+    const encoded = encodeURIComponent(cleanDomain);
+    const res = await this.request<StatsNxdomainRow[]>('GET', `/dns/${encoded}/stats/nxdomain`, {
+      from: options.from,
+      to: options.to,
+      limit: options.limit,
+    });
+    return Array.isArray(res) ? res : [];
+  }
+
+  /**
+   * Retrieve query distribution by client/resolver country for a zone.
+   */
+  async getStatsCountries(
+    domainName: string,
+    options: StatsCountriesOptions = {}
+  ): Promise<StatsCountryRow[]> {
+    const cleanDomain = normalizeDomain(domainName);
+    const encoded = encodeURIComponent(cleanDomain);
+    const res = await this.request<StatsCountryRow[]>('GET', `/dns/${encoded}/stats/countries`, {
+      from: options.from,
+      to: options.to,
+      limit: options.limit,
+      includeReferrals: options.includeReferrals,
+    });
+    return Array.isArray(res) ? res : [];
+  }
+
+  /**
+   * Retrieve traffic time series for top countries for a zone.
+   */
+  async getStatsCountrySeries(
+    domainName: string,
+    options: StatsCountrySeriesOptions = {}
+  ): Promise<StatsCountryPoint[]> {
+    const cleanDomain = normalizeDomain(domainName);
+    const encoded = encodeURIComponent(cleanDomain);
+    const res = await this.request<StatsCountryPoint[]>('GET', `/dns/${encoded}/stats/countries/series`, {
+      from: options.from,
+      to: options.to,
+      step: options.step,
+      top: options.top,
+      includeReferrals: options.includeReferrals,
+    });
+    return Array.isArray(res) ? res : [];
+  }
+
+  /**
+   * Retrieve zones exhibiting unusual traffic surges across all zones in the account.
+   */
+  async getTrafficSpikes(): Promise<StatsSpikeRow[]> {
+    const res = await this.request<StatsSpikeRow[]>('GET', '/dns/spikeStats');
+    return Array.isArray(res) ? res : [];
   }
 
   // ---------------------------------------------------------------------------

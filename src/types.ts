@@ -529,3 +529,173 @@ export interface AccountOidcTestResponse {
   userinfoEndpoint?: string | null;
   scopesSupported?: string[];
 }
+
+// ---------------------------------------------------------------------------
+// DNS Statistics & Traffic Spikes API
+// ---------------------------------------------------------------------------
+
+/**
+ * Bucket size for statistics time series.
+ */
+export type StatsStep = '1m' | '5m' | '15m' | '1h' | '1d';
+
+/**
+ * Traffic time series data point.
+ */
+export interface StatsTrafficPoint {
+  time: string;
+  queries: number;
+  noerror: number;
+  nxdomain: number;
+  otherRcode: number;
+  responseBytes: number;
+}
+
+/**
+ * Queries of one query type in the range.
+ */
+export interface StatsQtypeRow {
+  qtype: number;
+  queries: number;
+}
+
+/**
+ * Queries answered with one response code in the range.
+ */
+export interface StatsRcodeRow {
+  rcode: number;
+  queries: number;
+}
+
+/**
+ * Queries for one subdomain in the range.
+ */
+export interface StatsSubdomainRow {
+  subdomain: string;
+  queries: number;
+  nxdomain: number;
+}
+
+/**
+ * Subdomain traffic time series data point.
+ */
+export interface StatsSubdomainPoint {
+  time: string;
+  subdomain: string;
+  queries: number;
+}
+
+/**
+ * Top queried non-existent domain name.
+ */
+export interface StatsNxdomainRow {
+  name: string;
+  queries: number;
+}
+
+/**
+ * Queries from one country in the range.
+ */
+export interface StatsCountryRow {
+  country: string;
+  queries: number;
+  nxdomain: number;
+}
+
+/**
+ * Country traffic time series data point.
+ */
+export interface StatsCountryPoint {
+  time: string;
+  country: string;
+  queries: number;
+}
+
+/**
+ * A zone with unusually high traffic.
+ */
+export interface StatsSpikeRow {
+  zone: string;
+  recentQueries: number;
+  baselineQueries: number;
+  ratio: number;
+}
+
+/**
+ * Options for getting zone traffic statistics.
+ */
+export interface StatsTrafficOptions {
+  from?: string;
+  to?: string;
+  step?: StatsStep;
+  includeReferrals?: boolean;
+}
+
+/**
+ * Options for getting zone query type statistics.
+ */
+export interface StatsQtypesOptions {
+  from?: string;
+  to?: string;
+  includeReferrals?: boolean;
+}
+
+/**
+ * Options for getting zone response code statistics.
+ */
+export interface StatsRcodesOptions {
+  from?: string;
+  to?: string;
+  includeReferrals?: boolean;
+}
+
+/**
+ * Options for getting zone subdomain statistics.
+ */
+export interface StatsSubdomainsOptions {
+  from?: string;
+  to?: string;
+  limit?: number;
+  includeReferrals?: boolean;
+}
+
+/**
+ * Options for getting zone subdomain series statistics.
+ */
+export interface StatsSubdomainSeriesOptions {
+  subdomains: string[] | string;
+  from?: string;
+  to?: string;
+  step?: StatsStep;
+  includeReferrals?: boolean;
+}
+
+/**
+ * Options for getting zone NXDOMAIN statistics.
+ */
+export interface StatsNxdomainOptions {
+  from?: string;
+  to?: string;
+  limit?: number;
+}
+
+/**
+ * Options for getting zone country statistics.
+ */
+export interface StatsCountriesOptions {
+  from?: string;
+  to?: string;
+  limit?: number;
+  includeReferrals?: boolean;
+}
+
+/**
+ * Options for getting zone country series statistics.
+ */
+export interface StatsCountrySeriesOptions {
+  from?: string;
+  to?: string;
+  step?: StatsStep;
+  top?: number;
+  includeReferrals?: boolean;
+}
