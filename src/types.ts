@@ -95,6 +95,47 @@ export interface DNSRecord {
 }
 
 /**
+ * A saved version of a zone (taken each time the zone's SOA serial changes).
+ */
+export interface DNSHistoryPoint {
+  /** Version id (UUID). */
+  historyId: string;
+  /** SOA serial of the zone at that version. */
+  serial: number;
+  /** When the version was saved (ISO 8601, UTC). */
+  createdAt: string;
+}
+
+/**
+ * Options for listing zone history (newest first).
+ */
+export interface ListHistoryOptions {
+  offset?: number;
+  /** Default 200, maximum 1000. */
+  limit?: number;
+}
+
+/**
+ * A record set present in both lists whose TTL or values differ.
+ */
+export interface RecordSetChange {
+  before: DNSRecord;
+  after: DNSRecord;
+}
+
+/**
+ * Result of diffRecords(before, after).
+ */
+export interface RecordDiff {
+  /** Record sets only in `after`. */
+  added: DNSRecord[];
+  /** Record sets only in `before`. */
+  removed: DNSRecord[];
+  /** Record sets in both whose TTL or values differ. */
+  changed: RecordSetChange[];
+}
+
+/**
  * TSIG Key representation.
  */
 export interface TsigKey {
@@ -333,6 +374,10 @@ export interface BillingPackageFeatures {
   tsig: boolean;
   proxy: boolean;
   customSSO: boolean;
+  /** Number of zone versions kept per zone (-1 = unlimited, 0 = none). */
+  zoneHistoryChanges?: number;
+  /** Days zone versions are kept (-1 = unlimited, 0 = none). */
+  zoneHistoryRetentionDays?: number;
 }
 
 /**

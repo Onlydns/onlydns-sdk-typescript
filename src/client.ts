@@ -25,11 +25,13 @@ import type {
   CreateTokenOptions,
   CreateTsigKeyOptions,
   CreateUserOptions,
+  DNSHistoryPoint,
   DNSRecord,
   DNSSECStatus,
   DNSTsigKeysResponse,
   DomainTsigPermissions,
   ListDomainsOptions,
+  ListHistoryOptions,
   OnlyDNSClientOptions,
   RecordType,
   RemoveRecordOptions,
@@ -110,7 +112,7 @@ export class OnlyDNSClient {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.apiToken}`,
       Accept: 'application/json',
-      'User-Agent': 'OnlyDNS-TypeScript-SDK/1.1.0',
+      'User-Agent': 'OnlyDNS-TypeScript-SDK/1.2.0',
     };
 
     if (body !== undefined) {
@@ -234,6 +236,55 @@ export class OnlyDNSClient {
       type: normalizeRecordType(r.type),
     }));
     await this.request<void>('PUT', `/dns/${encoded}/records`, undefined, normalizedRecords);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Zone History
+  // ---------------------------------------------------------------------------
+
+  /**
+   * List the saved versions of a zone, newest first. A version is saved each
+   * time the zone's SOA serial changes. How many versions and how many days
+   * are available depends on the billing package.
+   *
+   * Throws APIError with status 403 when the package includes no zone history.
+   */
+  async listHistory(domainName: string, options: ListHistoryOptions = {}): Promise<DNSHistoryPoint[]> {
+    const encoded = encodeURIComponent(normalizeDomain(domainName));
+    const res = await this.request<DNSHistoryPoint[]>('GET', `/dns/${encoded}/history`, {
+      offset: options.offset,
+      limit: options.limit,
+    });
+    return Array.isArray(res) ? res : [];
+  }
+
+  /**
+   * Get the records of a saved zone version, in the same form as getRecords()
+   * so the two can be compared with diffRecords().
+   */
+  async getHistoryRecords(domainName: string, historyId: string): Promise<DNSRecord[]> {
+    const cleanDomain = normalizeDomain(domainName);
+    const path = `/dns/${encodeURIComponent(cleanDomain)}/history/${encodeURIComponent(historyId)}/records`;
+    const res = await this.request<DNSRecord[]>('GET', path);
+    if (!Array.isArray(res)) return [];
+    return res.map((r) => ({
+      ...r,
+      name: normalizeRecordName(r.name, cleanDomain),
+      type: normalizeRecordType(r.type),
+    }));
+  }
+
+  /**
+   * Replace the zone's current records with those of a saved version.
+   * The restore itself is saved as a new version, so it can be undone.
+   * Never blocked by the daily change limit. Requires the records:write scope.
+   *
+   * Throws APIError with status 403 (outside the package limits, suspended
+   * account or missing scope) or 409 (the version has no records).
+   */
+  async restoreHistory(domainName: string, historyId: string): Promise<void> {
+    const path = `/dns/${encodeURIComponent(normalizeDomain(domainName))}/history/${encodeURIComponent(historyId)}/restore`;
+    await this.request<void>('POST', path);
   }
 
   // ---------------------------------------------------------------------------
