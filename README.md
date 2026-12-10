@@ -154,10 +154,12 @@ const versions = await client.listHistory('example.com', { limit: 20 });
 // 2. Records of one version, in the same form as getRecords()
 const old = await client.getHistoryRecords('example.com', versions[1].historyId);
 
-// 3. What a restore would change
+// 3. What changed since that version (restoring it undoes these changes)
 const current = await client.getRecords('example.com');
-const diff = diffRecords(current, old);
-// { added: [...], removed: [...], changed: [{ before, after }] }
+const diff = diffRecords(old, current);
+// diff.added: added since (a restore deletes them)
+// diff.removed: deleted since (a restore adds them back)
+// diff.changed: [{ before (in the version), after (now) }]
 
 // 4. Restore it (needs the records:write scope). The restore is saved as a
 //    new version, so it can be undone the same way.
