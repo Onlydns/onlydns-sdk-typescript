@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { OnlyDNSClient, normalizeDomain, normalizeRecordName, normalizeRecordType } from '../dist/index.js';
-import { AuthenticationError, NotFoundError, ValidationError } from '../dist/errors.js';
+import { OnlyDNSClient, normalizeDomain, normalizeRecordName, normalizeRecordType, diffRecords } from '../dist/index.js';
+import { APIError, AuthenticationError, NotFoundError, ValidationError } from '../dist/errors.js';
 
 test('Normalization utilities enforce trailing dots for DNS record names and strip trailing dots for domains', () => {
   assert.equal(normalizeDomain('EXAMPLE.COM.'), 'example.com');
@@ -706,4 +706,84 @@ test('getTrafficSpikes returns empty array when no spikes found', async () => {
   const client = new OnlyDNSClient({ apiToken: 'test_token', fetch: mockFetch });
   const spikes = await client.getTrafficSpikes();
   assert.deepEqual(spikes, []);
+});
+
+test('Zone history endpoints route correctly, encode ids, and normalize records', async () => {
+  const calls = [];
+  const id = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+  const mockFetch = async (url, opts) => {
+    calls.push({ url, method: opts.method, body: opts.body, headers: opts.headers });
+    if (url.includes('/restore')) return { status: 204, ok: true, text: async () => '' };
+    if (url.includes('/records')) {
+      return {
+        status: 200,
+        ok: true,
+        text: async () => JSON.stringify([{ name: 'WWW.example.com.', type: 'a', ttl: 300, records: ['192.0.2.1'] }]),
+      };
+    }
+    return {
+      status: 200,
+      ok: true,
+      text: async () => JSON.stringify([{ historyId: id, serial: 2026121001, createdAt: '2026-12-10T08:00:00.000Z' }]),
+    };
+  };
+  const client = new OnlyDNSClient({ apiToken: 'test_token', fetch: mockFetch });
+
+  const points = await client.listHistory('Example.COM.', { offset: 10, limit: 5 });
+  assert.equal(calls[0].method, 'GET');
+  assert.match(calls[0].url, /\/dns\/example\.com\/history\?offset=10&limit=5$/);
+  assert.equal(points[0].serial, 2026121001);
+
+  await client.listHistory('example.com');
+  assert.match(calls[1].url, /\/dns\/example\.com\/history$/);
+
+  const records = await client.getHistoryRecords('example.com', id);
+  assert.match(calls[2].url, new RegExp(`/dns/example\\.com/history/${id}/records$`));
+  assert.deepEqual(records, [{ name: 'www.example.com.', type: 'A', ttl: 300, records: ['192.0.2.1'] }]);
+
+  await client.getHistoryRecords('example.com', 'a/b');
+  assert.match(calls[3].url, /\/history\/a%2Fb\/records$/);
+
+  const result = await client.restoreHistory('example.com.', id);
+  assert.equal(result, undefined);
+  assert.equal(calls[4].method, 'POST');
+  assert.match(calls[4].url, new RegExp(`/dns/example\\.com/history/${id}/restore$`));
+  assert.equal(calls[4].body, undefined);
+  assert.equal(calls[4].headers['Content-Type'], undefined);
+});
+
+test('Zone history errors map to the SDK error classes', async () => {
+  const respond = (status, title) => async () => ({
+    status,
+    ok: false,
+    statusText: 'Error',
+    json: async () => ({ title, description: [title] }),
+  });
+  const forbidden = new OnlyDNSClient({ apiToken: 't', fetch: respond(403, 'Zone history is not included in your package') });
+  await assert.rejects(forbidden.listHistory('example.com'), (e) => e instanceof APIError && e.statusCode === 403);
+  const missing = new OnlyDNSClient({ apiToken: 't', fetch: respond(404, 'History point not found') });
+  await assert.rejects(missing.getHistoryRecords('example.com', 'x'), NotFoundError);
+  const empty = new OnlyDNSClient({ apiToken: 't', fetch: respond(409, 'History point has no records') });
+  await assert.rejects(empty.restoreHistory('example.com', 'x'), (e) => e instanceof APIError && e.statusCode === 409);
+});
+
+test('diffRecords finds added, removed and changed record sets', () => {
+  const before = [
+    { name: 'example.com.', type: 'MX', ttl: 3600, records: ['10 a.example.com.', '20 b.example.com.'] },
+    { name: 'www.example.com.', type: 'A', ttl: 300, records: ['192.0.2.1'] },
+    { name: 'old.example.com.', type: 'A', ttl: 300, records: ['192.0.2.9'] },
+    { name: 'ttl.example.com.', type: 'TXT', ttl: 300, records: ['"x"'] },
+  ];
+  const after = [
+    { name: 'EXAMPLE.COM', type: 'mx', ttl: 3600, records: ['20 b.example.com.', '10 a.example.com.'] },
+    { name: 'www.example.com.', type: 'A', ttl: 300, records: ['192.0.2.2'] },
+    { name: 'new.example.com.', type: 'AAAA', ttl: 300, records: ['2001:db8::1'] },
+    { name: 'ttl.example.com.', type: 'TXT', ttl: 600, records: ['"x"'] },
+  ];
+  const diff = diffRecords(before, after);
+  assert.deepEqual(diff.added.map((r) => r.name), ['new.example.com.']);
+  assert.deepEqual(diff.removed.map((r) => r.name), ['old.example.com.']);
+  assert.deepEqual(diff.changed.map((c) => c.after.name), ['ttl.example.com.', 'www.example.com.']);
+  assert.deepEqual(diff.changed[1].before.records, ['192.0.2.1']);
+  assert.deepEqual(diffRecords([], []), { added: [], removed: [], changed: [] });
 });

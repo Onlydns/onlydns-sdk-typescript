@@ -138,6 +138,49 @@ for (const spike of spikes) {
 }
 ```
 
+## Zone History
+
+A version of a zone is saved each time its SOA serial changes. You can list
+the versions, read the records of one, compare it with the current records
+and restore it.
+
+```typescript
+import { OnlyDNSClient, diffRecords } from '@onlydns/sdk';
+
+// 1. Versions, newest first (offset/limit; default limit 200, maximum 1000)
+const versions = await client.listHistory('example.com', { limit: 20 });
+// [{ historyId: '0193a1b2-...', serial: 2026121001, createdAt: '2026-12-10T08:00:00.000Z' }, ...]
+
+// 2. Records of one version, in the same form as getRecords()
+const old = await client.getHistoryRecords('example.com', versions[1].historyId);
+
+// 3. What a restore would change
+const current = await client.getRecords('example.com');
+const diff = diffRecords(current, old);
+// { added: [...], removed: [...], changed: [{ before, after }] }
+
+// 4. Restore it (needs the records:write scope). The restore is saved as a
+//    new version, so it can be undone the same way.
+await client.restoreHistory('example.com', versions[1].historyId);
+```
+
+`diffRecords(before, after)` matches record sets by name (case and trailing
+dot ignored) and type; a set is changed when its TTL or its values differ
+(value order ignored).
+
+How many versions and how many days are kept depends on the billing package
+(`features.zoneHistoryChanges` and `features.zoneHistoryRetentionDays`;
+`-1` means unlimited). A restore is never blocked by the daily change limit,
+so a broken zone can always be put back.
+
+Errors, raised as `APIError` with `statusCode`:
+
+| Status | Meaning |
+|---|---|
+| 403 | Zone history is not in the package, the version is outside the package limits, the token lacks the scope, or the account is suspended |
+| 404 | Domain or version not found (`NotFoundError`) |
+| 409 | The version has no records, so it cannot be restored |
+
 ## AI Agent / Tool Calling Integration
 
 ```typescript

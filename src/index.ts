@@ -10,6 +10,7 @@ export {
   normalizeDomain,
   normalizeRecordName,
   normalizeRecordType,
+  diffRecords,
 } from './utils.js';
 export {
   OnlyDNSError,
@@ -26,6 +27,10 @@ export type {
   RecordType,
   TsigAlgorithm,
   DNSRecord,
+  DNSHistoryPoint,
+  ListHistoryOptions,
+  RecordDiff,
+  RecordSetChange,
   TsigKey,
   DNSTsigKeysResponse,
   CreateTsigKeyOptions,
