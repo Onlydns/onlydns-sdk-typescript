@@ -60,8 +60,8 @@ await client.removeRecord('example.com', 'api', 'A', '192.0.2.1');
 ## Changing Individual Records
 
 `patchRecords()` creates, modifies and deletes record sets in one request. All changes are
-applied, or none. Record sets you don't name are left alone, so unlike the
-helpers above it never sends the whole zone back.
+applied, or none. Record sets you don't name are left alone. The add, update
+and remove helpers above use the same request for the record sets they change.
 
 ```typescript
 await client.patchRecords('example.com', [
