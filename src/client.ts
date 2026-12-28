@@ -27,6 +27,7 @@ import type {
   CreateUserOptions,
   DNSHistoryPoint,
   DNSRecord,
+  DNSRecordChange,
   DNSSECStatus,
   DNSTsigKeysResponse,
   DomainTsigPermissions,
@@ -112,7 +113,7 @@ export class OnlyDNSClient {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.apiToken}`,
       Accept: 'application/json',
-      'User-Agent': 'OnlyDNS-TypeScript-SDK/1.2.0',
+      'User-Agent': 'OnlyDNS-TypeScript-SDK/1.3.0',
     };
 
     if (body !== undefined) {
@@ -236,6 +237,24 @@ export class OnlyDNSClient {
       type: normalizeRecordType(r.type),
     }));
     await this.request<void>('PUT', `/dns/${encoded}/records`, undefined, normalizedRecords);
+  }
+
+  /**
+   * Create, modify and delete individual record sets. All changes are applied, or none;
+   * record sets that are not named are left alone. Requires the records:write scope.
+   *
+   * Throws NotFoundError when a record set to modify or delete does not exist, and APIError
+   * with status 409 when a record set to create already exists.
+   */
+  async patchRecords(domainName: string, changes: DNSRecordChange[]): Promise<void> {
+    const cleanDomain = normalizeDomain(domainName);
+    const encoded = encodeURIComponent(cleanDomain);
+    const normalizedChanges = changes.map((c) => ({
+      ...c,
+      name: normalizeRecordName(c.name, cleanDomain),
+      type: normalizeRecordType(c.type),
+    }));
+    await this.request<void>('PATCH', `/dns/${encoded}/records`, undefined, normalizedChanges);
   }
 
   // ---------------------------------------------------------------------------

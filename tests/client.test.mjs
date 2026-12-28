@@ -88,6 +88,40 @@ test('addRecord helper merges existing values, normalizes names to FQDN with tra
   assert.deepEqual(putPayload, updated);
 });
 
+test('patchRecords sends the changes with normalized names and maps errors', async () => {
+  let request = null;
+  let status = 204;
+  const mockFetch = async (url, opts) => {
+    request = { url, method: opts.method, body: JSON.parse(opts.body) };
+    return {
+      status,
+      ok: status < 400,
+      text: async () => '',
+      json: async () => ({ title: 'Error processing request', description: ['Record already exists'] }),
+    };
+  };
+  const client = new OnlyDNSClient({ apiToken: 'test_token', fetch: mockFetch });
+  const changes = [
+    { action: 'create', name: 'api', type: 'a', ttl: 300, records: ['192.0.2.1'] },
+    { action: 'modify', name: '@', type: 'A', ttl: 60 },
+    { action: 'delete', name: 'old.example.com', type: 'CNAME' },
+  ];
+
+  await client.patchRecords('Example.com.', changes);
+  assert.equal(request.method, 'PATCH');
+  assert.match(request.url, /\/dns\/example\.com\/records$/);
+  assert.deepEqual(request.body, [
+    { action: 'create', name: 'api.example.com.', type: 'A', ttl: 300, records: ['192.0.2.1'] },
+    { action: 'modify', name: 'example.com.', type: 'A', ttl: 60 },
+    { action: 'delete', name: 'old.example.com.', type: 'CNAME' },
+  ]);
+
+  status = 409;
+  await assert.rejects(client.patchRecords('example.com', changes), (e) => e instanceof APIError && e.statusCode === 409);
+  status = 404;
+  await assert.rejects(client.patchRecords('example.com', changes), NotFoundError);
+});
+
 test('removeRecord helper removes specified value with normalized FQDN', async () => {
   let putPayload = null;
 
