@@ -27,6 +27,8 @@ export type {
   RecordType,
   TsigAlgorithm,
   DNSRecord,
+  DNSRecordChange,
+  RecordAction,
   DNSHistoryPoint,
   ListHistoryOptions,
   RecordDiff,

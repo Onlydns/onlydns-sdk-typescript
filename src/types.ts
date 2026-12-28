@@ -95,6 +95,27 @@ export interface DNSRecord {
 }
 
 /**
+ * What a DNSRecordChange does.
+ */
+export type RecordAction = 'create' | 'modify' | 'delete';
+
+/**
+ * One change to the record set with this name and type, for patchRecords().
+ */
+export interface DNSRecordChange {
+  action: RecordAction;
+  name: string;
+  type: RecordType | string;
+  /** Required for create, optional for modify (keeps the TTL when omitted), not allowed for delete. */
+  ttl?: number;
+  /**
+   * All values of the record set. Required for create, optional for modify (keeps the
+   * values when omitted), not allowed for delete.
+   */
+  records?: string[];
+}
+
+/**
  * A saved version of a zone (taken each time the zone's SOA serial changes).
  */
 export interface DNSHistoryPoint {

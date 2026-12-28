@@ -54,7 +54,7 @@ test('listDomains parses response correctly', async () => {
 });
 
 test('addRecord helper merges existing values, normalizes names to FQDN with trailing dot, and updates TTL', async () => {
-  let putPayload = null;
+  let payload = null;
 
   const mockFetch = async (url, opts) => {
     if (opts.method === 'GET') {
@@ -67,8 +67,8 @@ test('addRecord helper merges existing values, normalizes names to FQDN with tra
           ]),
       };
     }
-    if (opts.method === 'PUT') {
-      putPayload = JSON.parse(opts.body);
+    if (opts.method === 'PATCH') {
+      payload = JSON.parse(opts.body);
       return {
         status: 204,
         ok: true,
@@ -85,11 +85,45 @@ test('addRecord helper merges existing values, normalizes names to FQDN with tra
   assert.equal(updated[0].name, 'mail.example.com.');
   assert.deepEqual(updated[0].records, ['192.0.2.10', '192.0.2.11']);
   assert.equal(updated[0].ttl, 600);
-  assert.deepEqual(putPayload, updated);
+  assert.deepEqual(payload, [{ action: 'modify', ...updated[0] }]);
+});
+
+test('patchRecords sends the changes with normalized names and maps errors', async () => {
+  let request = null;
+  let status = 204;
+  const mockFetch = async (url, opts) => {
+    request = { url, method: opts.method, body: JSON.parse(opts.body) };
+    return {
+      status,
+      ok: status < 400,
+      text: async () => '',
+      json: async () => ({ title: 'Error processing request', description: ['Record already exists'] }),
+    };
+  };
+  const client = new OnlyDNSClient({ apiToken: 'test_token', fetch: mockFetch });
+  const changes = [
+    { action: 'create', name: 'api', type: 'a', ttl: 300, records: ['192.0.2.1'] },
+    { action: 'modify', name: '@', type: 'A', ttl: 60 },
+    { action: 'delete', name: 'old.example.com', type: 'CNAME' },
+  ];
+
+  await client.patchRecords('Example.com.', changes);
+  assert.equal(request.method, 'PATCH');
+  assert.match(request.url, /\/dns\/example\.com\/records$/);
+  assert.deepEqual(request.body, [
+    { action: 'create', name: 'api.example.com.', type: 'A', ttl: 300, records: ['192.0.2.1'] },
+    { action: 'modify', name: 'example.com.', type: 'A', ttl: 60 },
+    { action: 'delete', name: 'old.example.com.', type: 'CNAME' },
+  ]);
+
+  status = 409;
+  await assert.rejects(client.patchRecords('example.com', changes), (e) => e instanceof APIError && e.statusCode === 409);
+  status = 404;
+  await assert.rejects(client.patchRecords('example.com', changes), NotFoundError);
 });
 
 test('removeRecord helper removes specified value with normalized FQDN', async () => {
-  let putPayload = null;
+  let payload = null;
 
   const mockFetch = async (url, opts) => {
     if (opts.method === 'GET') {
@@ -103,8 +137,8 @@ test('removeRecord helper removes specified value with normalized FQDN', async (
           ]),
       };
     }
-    if (opts.method === 'PUT') {
-      putPayload = JSON.parse(opts.body);
+    if (opts.method === 'PATCH') {
+      payload = JSON.parse(opts.body);
       return {
         status: 204,
         ok: true,
@@ -121,7 +155,44 @@ test('removeRecord helper removes specified value with normalized FQDN', async (
   assert.equal(updated[0].name, 'api.example.com.');
   assert.deepEqual(updated[0].records, ['2.2.2.2']);
   assert.equal(updated[1].name, 'web.example.com.');
-  assert.deepEqual(putPayload, updated);
+  assert.deepEqual(payload, [{ action: 'modify', name: 'api.example.com.', type: 'A', records: ['2.2.2.2'] }]);
+});
+
+test('add, update and remove helpers change only the record sets concerned', async () => {
+  let payload;
+  const mockFetch = async (url, opts) => {
+    if (opts.method === 'PATCH') payload = JSON.parse(opts.body);
+    else assert.equal(opts.method, 'GET');
+    return {
+      status: opts.method === 'PATCH' ? 204 : 200,
+      ok: true,
+      text: async () => JSON.stringify([
+        { name: 'www.example.com.', type: 'A', ttl: 300, records: ['192.0.2.1'] },
+        { name: 'www.example.com.', type: 'TXT', ttl: 300, records: ['"x"'] },
+        { name: 'other.example.com.', type: 'A', ttl: 300, records: ['192.0.2.9'] },
+      ]),
+    };
+  };
+  const client = new OnlyDNSClient({ apiToken: 'test_token', fetch: mockFetch });
+  const sent = async (promise) => {
+    payload = undefined;
+    const records = await promise;
+    return [payload, records.length];
+  };
+
+  assert.deepEqual(await sent(client.addRecord('example.com', 'new', 'A', '192.0.2.5')),
+    [[{ action: 'create', name: 'new.example.com.', type: 'A', ttl: 300, records: ['192.0.2.5'] }], 4]);
+  assert.deepEqual(await sent(client.updateRecord('example.com', 'www', 'A', '192.0.2.5')),
+    [[{ action: 'modify', name: 'www.example.com.', type: 'A', records: ['192.0.2.5'] }], 3]);
+  assert.deepEqual(await sent(client.updateRecord('example.com', 'new', 'A', '192.0.2.5', 60)),
+    [[{ action: 'create', name: 'new.example.com.', type: 'A', ttl: 60, records: ['192.0.2.5'] }], 4]);
+  assert.deepEqual(await sent(client.removeRecord('example.com', 'www')),
+    [[{ action: 'delete', name: 'www.example.com.', type: 'A' }, { action: 'delete', name: 'www.example.com.', type: 'TXT' }], 1]);
+  assert.deepEqual(await sent(client.removeRecord('example.com', 'www', 'A', '192.0.2.1')),
+    [[{ action: 'delete', name: 'www.example.com.', type: 'A' }], 2]);
+  // Nothing matches: no request
+  assert.deepEqual(await sent(client.removeRecord('example.com', 'www', 'A', '192.0.2.77')), [undefined, 3]);
+  assert.deepEqual(await sent(client.removeRecord('example.com', 'none')), [undefined, 3]);
 });
 
 test('findRecords filters by name, type, and value with substring matching', async () => {

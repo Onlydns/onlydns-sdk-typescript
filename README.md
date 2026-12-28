@@ -57,6 +57,35 @@ await client.updateRecord('example.com', 'www', 'CNAME', ['example.com'], 600);
 await client.removeRecord('example.com', 'api', 'A', '192.0.2.1');
 ```
 
+## Changing Individual Records
+
+`patchRecords()` creates, modifies and deletes record sets in one request. All changes are
+applied, or none. Record sets you don't name are left alone. The add, update
+and remove helpers above use the same request for the record sets they change.
+
+```typescript
+await client.patchRecords('example.com', [
+  { action: 'create', name: 'api', type: 'A', ttl: 300, records: ['192.0.2.1'] },
+  { action: 'modify', name: 'www', type: 'A', ttl: 60 },
+  { action: 'delete', name: 'old', type: 'CNAME' },
+]);
+```
+
+- **create** needs a TTL and records; the record set must not exist yet.
+- **modify** takes a TTL, records or both; what you leave out keeps its value.
+  Records replace *all* values of the record set.
+- **delete** removes the whole record set and takes no TTL or records. To remove
+  one value, use modify with the values to keep.
+- Deletes are applied first, so a `CNAME` can be replaced by an `A` record in
+  one call. Each name and type can be used once per call.
+
+| Status | Error | Meaning |
+|---|---|---|
+| 400 | `ValidationError` | Invalid change, for example a name outside the zone, or the record contents were refused |
+| 403 | `APIError` | The token lacks the `records:write` scope, the account is suspended, or the package's record limit would be exceeded |
+| 404 | `NotFoundError` | Domain not found, or a record set to modify or delete does not exist |
+| 409 | `APIError` | A record set to create already exists, or conflicts with an `A`, `URL` or `PROXY` record of the same name |
+
 ## TSIG Key Management
 
 ```typescript

@@ -27,6 +27,7 @@ import type {
   CreateUserOptions,
   DNSHistoryPoint,
   DNSRecord,
+  DNSRecordChange,
   DNSSECStatus,
   DNSTsigKeysResponse,
   DomainTsigPermissions,
@@ -112,7 +113,7 @@ export class OnlyDNSClient {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.apiToken}`,
       Accept: 'application/json',
-      'User-Agent': 'OnlyDNS-TypeScript-SDK/1.2.0',
+      'User-Agent': 'OnlyDNS-TypeScript-SDK/1.3.0',
     };
 
     if (body !== undefined) {
@@ -238,6 +239,24 @@ export class OnlyDNSClient {
     await this.request<void>('PUT', `/dns/${encoded}/records`, undefined, normalizedRecords);
   }
 
+  /**
+   * Create, modify and delete individual record sets. All changes are applied, or none;
+   * record sets that are not named are left alone. Requires the records:write scope.
+   *
+   * Throws NotFoundError when a record set to modify or delete does not exist, and APIError
+   * with status 409 when a record set to create already exists.
+   */
+  async patchRecords(domainName: string, changes: DNSRecordChange[]): Promise<void> {
+    const cleanDomain = normalizeDomain(domainName);
+    const encoded = encodeURIComponent(cleanDomain);
+    const normalizedChanges = changes.map((c) => ({
+      ...c,
+      name: normalizeRecordName(c.name, cleanDomain),
+      type: normalizeRecordType(c.type),
+    }));
+    await this.request<void>('PATCH', `/dns/${encoded}/records`, undefined, normalizedChanges);
+  }
+
   // ---------------------------------------------------------------------------
   // Zone History
   // ---------------------------------------------------------------------------
@@ -328,33 +347,21 @@ export class OnlyDNSClient {
     const cleanDomain = normalizeDomain(domain);
     const targetFqdn = normalizeRecordName(rawName, cleanDomain);
     const currentRecords = await this.getRecords(cleanDomain);
-    let found = false;
+    const existing = currentRecords.find((r) => r.name === targetFqdn && r.type === recType);
 
-    for (const r of currentRecords) {
-      const rFqdn = normalizeRecordName(r.name, cleanDomain);
-      if (rFqdn === targetFqdn && normalizeRecordType(r.type) === recType) {
-        for (const v of recValues) {
-          if (!r.records.includes(v)) {
-            r.records.push(v);
-          }
-        }
-        r.ttl = recTtl;
-        r.name = targetFqdn;
-        found = true;
-        break;
+    if (!existing) {
+      const created: DNSRecord = { name: targetFqdn, type: recType, ttl: recTtl, records: recValues };
+      await this.patchRecords(cleanDomain, [{ action: 'create', ...created }]);
+      return [...currentRecords, created];
+    }
+
+    for (const v of recValues) {
+      if (!existing.records.includes(v)) {
+        existing.records.push(v);
       }
     }
-
-    if (!found) {
-      currentRecords.push({
-        name: targetFqdn,
-        type: recType,
-        ttl: recTtl,
-        records: recValues,
-      });
-    }
-
-    await this.replaceRecords(cleanDomain, currentRecords);
+    existing.ttl = recTtl;
+    await this.patchRecords(cleanDomain, [{ action: 'modify', ...existing }]);
     return currentRecords;
   }
 
@@ -388,28 +395,28 @@ export class OnlyDNSClient {
     const targetFqdn = normalizeRecordName(rawName, cleanDomain);
     const currentRecords = await this.getRecords(cleanDomain);
     const updatedRecords: DNSRecord[] = [];
+    const changes: DNSRecordChange[] = [];
 
     for (const r of currentRecords) {
-      const rFqdn = normalizeRecordName(r.name, cleanDomain);
-      const nameMatch = rFqdn === targetFqdn;
-      const typeMatch = !recType || normalizeRecordType(r.type) === recType;
-
-      if (nameMatch && typeMatch) {
-        if (recValue !== undefined) {
-          r.records = r.records.filter((v) => v !== recValue);
-          if (r.records.length > 0) {
-            r.name = rFqdn;
-            updatedRecords.push(r);
-          }
-        }
-        // If recValue is not provided, record is omitted entirely (deleted)
-      } else {
-        r.name = rFqdn;
+      const matches = r.name === targetFqdn && (!recType || r.type === recType);
+      if (!matches || (recValue !== undefined && !r.records.includes(recValue))) {
         updatedRecords.push(r);
+        continue;
       }
+
+      const remaining = recValue === undefined ? [] : r.records.filter((v) => v !== recValue);
+      if (remaining.length === 0) {
+        changes.push({ action: 'delete', name: r.name, type: r.type });
+        continue;
+      }
+      r.records = remaining;
+      changes.push({ action: 'modify', name: r.name, type: r.type, records: remaining });
+      updatedRecords.push(r);
     }
 
-    await this.replaceRecords(cleanDomain, updatedRecords);
+    if (changes.length > 0) {
+      await this.patchRecords(cleanDomain, changes);
+    }
     return updatedRecords;
   }
 
@@ -428,31 +435,19 @@ export class OnlyDNSClient {
     const recType = normalizeRecordType(type);
     const recValues = Array.isArray(records) ? records : [records];
     const currentRecords = await this.getRecords(cleanDomain);
-    let found = false;
+    const existing = currentRecords.find((r) => r.name === targetFqdn && r.type === recType);
 
-    for (const r of currentRecords) {
-      const rFqdn = normalizeRecordName(r.name, cleanDomain);
-      if (rFqdn === targetFqdn && normalizeRecordType(r.type) === recType) {
-        r.records = recValues;
-        r.name = targetFqdn;
-        if (ttl !== undefined) {
-          r.ttl = ttl;
-        }
-        found = true;
-        break;
-      }
+    if (!existing) {
+      const created: DNSRecord = { name: targetFqdn, type: recType, ttl: ttl ?? 300, records: recValues };
+      await this.patchRecords(cleanDomain, [{ action: 'create', ...created }]);
+      return [...currentRecords, created];
     }
 
-    if (!found) {
-      currentRecords.push({
-        name: targetFqdn,
-        type: recType,
-        ttl: ttl ?? 300,
-        records: recValues,
-      });
-    }
-
-    await this.replaceRecords(cleanDomain, currentRecords);
+    existing.records = recValues;
+    existing.ttl = ttl ?? existing.ttl;
+    await this.patchRecords(cleanDomain, [
+      { action: 'modify', name: targetFqdn, type: recType, ttl, records: recValues },
+    ]);
     return currentRecords;
   }
 
